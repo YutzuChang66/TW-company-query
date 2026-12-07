@@ -62,32 +62,8 @@ def get_company(tax_id):
         return None
 
 def get_subsidy_record(tax_id):
-    """查詢經濟部產業競爭力輔導團 補助申請紀錄"""
-    import urllib.error
-    url = f"https://eii.nat.gov.tw/moeai-plus/api/v1/companies/{tax_id}"
-    headers = {
-        **HEADERS,
-        "Accept": "application/json, text/javascript, */*; q=0.01",
-        "Referer": "https://eii.nat.gov.tw/moeai-plus/",
-        "Origin": "https://eii.nat.gov.tw",
-        "X-Requested-With": "XMLHttpRequest",
-    }
-    try:
-        req = urllib.request.Request(url, headers=headers)
-        with urllib.request.urlopen(req, timeout=10) as r:
-            raw = r.read().decode("utf-8")
-        data = json.loads(raw)
-        if data.get("data"):
-            return {"has_record": True, "message": data["data"].get("message", "已有申請紀錄")}
-        return {"has_record": False, "message": data.get("messages", {}).get("error", "尚無申請紀錄")}
-    except urllib.error.HTTPError as e:
-        try:
-            data = json.loads(e.read().decode("utf-8"))
-            return {"has_record": False, "message": data.get("messages", {}).get("error", "尚無申請紀錄")}
-        except Exception:
-            return {"has_record": False, "message": "尚無申請紀錄"}
-    except Exception:
-        return {"has_record": False, "message": "查詢失敗"}
+    """回傳 tax_id 供前端自行查詢（後端無法直連 eii.nat.gov.tw）"""
+    return {"client_side": True, "tax_id": tax_id}
 
 def get_company_business(tax_id):
     """從 GCIS 應用三取得所營事業（行業代碼 + 行業別），排除 ZZ 雜項"""
@@ -443,6 +419,18 @@ function renderBusinessItems(items) {
 
 function renderSubsidy(subsidy) {
   if (!subsidy) return '';
+  if (subsidy.client_side) {
+    // 由瀏覽器直接查詢，避免伺服器被 403 擋
+    setTimeout(() => fetchSubsidyClient(subsidy.tax_id), 0);
+    return `
+  <div class="card" id="subsidy-card">
+    <div class="card-header purple">📋 補助申請查詢（經濟部產業競爭力輔導團）</div>
+    <div class="card-body" id="subsidy-body">
+      <span style="color:#718096;font-size:.9rem">查詢中…</span>
+    </div>
+  </div>`;
+  }
+  // 後端直接回傳（備用路徑）
   const cls  = subsidy.has_record ? 'has' : 'none';
   const icon = subsidy.has_record ? '✅' : '—';
   return `
@@ -454,6 +442,32 @@ function renderSubsidy(subsidy) {
          style="font-size:.85rem;color:#1a56db;text-decoration:underline">前往查詢詳細申請記錄 →</a>
     </div>
   </div>`;
+}
+
+async function fetchSubsidyClient(taxId) {
+  const body = document.getElementById('subsidy-body');
+  if (!body) return;
+  try {
+    const r = await fetch(`https://eii.nat.gov.tw/moeai-plus/api/v1/companies/${taxId}`);
+    let cls, icon, msg;
+    if (r.ok) {
+      const j = await r.json();
+      msg  = j.data?.message || '已有申請紀錄';
+      cls  = 'has'; icon = '✅';
+    } else {
+      const j = await r.json().catch(() => ({}));
+      msg  = j.messages?.error || '尚無申請紀錄';
+      cls  = 'none'; icon = '—';
+    }
+    body.innerHTML = `
+      <span class="subsidy-badge ${cls}">${icon} ${msg}</span>
+      <a href="https://eii.nat.gov.tw/moeai-plus/" target="_blank"
+         style="font-size:.85rem;color:#1a56db;text-decoration:underline;margin-left:16px">前往查詢詳細申請記錄 →</a>`;
+  } catch(e) {
+    body.innerHTML = `<span class="subsidy-badge none">— 無法查詢（網路限制）</span>
+      <a href="https://eii.nat.gov.tw/moeai-plus/" target="_blank"
+         style="font-size:.85rem;color:#1a56db;text-decoration:underline;margin-left:16px">前往手動查詢 →</a>`;
+  }
 }
 
 function renderResult(data) {
