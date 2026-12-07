@@ -50,21 +50,15 @@ def _fmt_date(d):
 # ─── GCIS 開放資料 API ────────────────────────────────────────────────────────
 
 def get_company(tax_id):
-    # 先查公司登記（公司法）
-    for api_id in [
-        "5F64D864-61CB-4D0D-8AD9-492047CC1EA6",   # 公司登記基本資料
-        "6BBA2268-1367-4B42-9B0E-E9975A3E8BE4",   # 商業登記基本資料（行號）
-    ]:
-        url = (f"https://data.gcis.nat.gov.tw/od/data/api/{api_id}"
-               f"?$format=json&$filter=Business_Accounting_NO%20eq%20{tax_id}&$top=1")
-        try:
-            raw = _get(url)
-            data = json.loads(raw) if raw.strip() else []
-            if data:
-                return data[0]
-        except Exception:
-            pass
-    return None
+    url = (f"https://data.gcis.nat.gov.tw/od/data/api/"
+           f"5F64D864-61CB-4D0D-8AD9-492047CC1EA6"
+           f"?$format=json&$filter=Business_Accounting_NO%20eq%20{tax_id}&$top=1")
+    try:
+        raw = _get(url)
+        data = json.loads(raw) if raw.strip() else []
+        return data[0] if data else None
+    except Exception:
+        return None
 
 def get_subsidy_record(tax_id):
     """回傳 tax_id 供前端自行查詢（後端無法直連 eii.nat.gov.tw）"""
@@ -452,26 +446,21 @@ function renderSubsidy(subsidy) {
 async function fetchSubsidyClient(taxId) {
   const body = document.getElementById('subsidy-body');
   if (!body) return;
+  const link = `<a href="https://eii.nat.gov.tw/moeai-plus/" target="_blank"
+     style="font-size:.85rem;color:#1a56db;text-decoration:underline;margin-left:16px">前往查詢詳細申請記錄 →</a>`;
   try {
     const r = await fetch(`https://eii.nat.gov.tw/moeai-plus/api/v1/companies/${taxId}`);
-    let cls, icon, msg;
     if (r.ok) {
       const j = await r.json();
-      msg  = j.data?.message || '已有申請紀錄';
-      cls  = 'has'; icon = '✅';
+      const msg = (j.data && j.data.message) ? j.data.message : '已有申請紀錄';
+      body.innerHTML = `<span class="subsidy-badge has">✅ ${msg}</span>${link}`;
     } else {
       const j = await r.json().catch(() => ({}));
-      msg  = j.messages?.error || '尚無申請紀錄';
-      cls  = 'none'; icon = '—';
+      const msg = (j.messages && j.messages.error) ? j.messages.error : '尚無申請紀錄';
+      body.innerHTML = `<span class="subsidy-badge none">— ${msg}</span>${link}`;
     }
-    body.innerHTML = `
-      <span class="subsidy-badge ${cls}">${icon} ${msg}</span>
-      <a href="https://eii.nat.gov.tw/moeai-plus/" target="_blank"
-         style="font-size:.85rem;color:#1a56db;text-decoration:underline;margin-left:16px">前往查詢詳細申請記錄 →</a>`;
   } catch(e) {
-    body.innerHTML = `<span class="subsidy-badge none">— 無法查詢（網路限制）</span>
-      <a href="https://eii.nat.gov.tw/moeai-plus/" target="_blank"
-         style="font-size:.85rem;color:#1a56db;text-decoration:underline;margin-left:16px">前往手動查詢 →</a>`;
+    body.innerHTML = `<span class="subsidy-badge none">— 無法查詢</span>${link}`;
   }
 }
 
@@ -488,12 +477,17 @@ function renderResult(data) {
   if (data.no_company_note) {
     html += `
     <div class="card">
-      <div class="card-header orange">🏛️ 公司基本資料</div>
-      <div class="card-body" style="color:#718096;line-height:1.8">
-        統一編號 <strong style="color:#2d3748">${data.no_company_note}</strong> 查無公司登記資料。<br>
-        可能為<strong>商業行號、合作社或有限合夥</strong>（不在公司法登記範圍）。<br>
-        <a href="https://findbiz.nat.gov.tw/fts/query/QueryBar/queryBar.do?request_locale=zh_TW"
-           target="_blank" style="color:#1a56db">至 findbiz.nat.gov.tw 查詢完整資料 →</a>
+      <div class="card-header blue">🏛️ 公司基本資料</div>
+      <div class="card-body">
+        <div class="info-grid">
+          <div class="info-item"><label>統一編號</label><span>${data.no_company_note}</span></div>
+          <div class="info-item"><label>登記現況</label><span style="color:#718096">查無公司登記（可能為商業行號或合作社）</span></div>
+        </div>
+        <div style="margin-top:12px;font-size:.85rem;color:#718096">
+          💡 此統編不在公司法登記範圍，請至
+          <a href="https://findbiz.nat.gov.tw/fts/query/QueryBar/queryBar.do?request_locale=zh_TW"
+             target="_blank" style="color:#1a56db">findbiz.nat.gov.tw</a> 查詢完整資料。
+        </div>
       </div>
     </div>`;
   }
