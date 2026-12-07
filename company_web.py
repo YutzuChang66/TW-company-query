@@ -50,16 +50,21 @@ def _fmt_date(d):
 # ─── GCIS 開放資料 API ────────────────────────────────────────────────────────
 
 def get_company(tax_id):
-    url = (f"https://data.gcis.nat.gov.tw/od/data/api/"
-           f"5F64D864-61CB-4D0D-8AD9-492047CC1EA6"
-           f"?$format=json&$filter=Business_Accounting_NO%20eq%20{tax_id}&$top=1")
-    try:
-        raw = _get(url)
-        data = json.loads(raw) if raw.strip() else []
-        return data[0] if data else None
-    except Exception as e:
-        import traceback; traceback.print_exc()
-        return None
+    # 先查公司登記（公司法）
+    for api_id in [
+        "5F64D864-61CB-4D0D-8AD9-492047CC1EA6",   # 公司登記基本資料
+        "6BBA2268-1367-4B42-9B0E-E9975A3E8BE4",   # 商業登記基本資料（行號）
+    ]:
+        url = (f"https://data.gcis.nat.gov.tw/od/data/api/{api_id}"
+               f"?$format=json&$filter=Business_Accounting_NO%20eq%20{tax_id}&$top=1")
+        try:
+            raw = _get(url)
+            data = json.loads(raw) if raw.strip() else []
+            if data:
+                return data[0]
+        except Exception:
+            pass
+    return None
 
 def get_subsidy_record(tax_id):
     """回傳 tax_id 供前端自行查詢（後端無法直連 eii.nat.gov.tw）"""
@@ -234,12 +239,9 @@ def _do_query(q):
                 time.sleep(0.2)
         else:
             # 查無公司登記（可能是合作社、商業行號、有限合夥）
-            return jsonify({"error": (
-                f"找不到統一編號 '{q}' 的相關資料。\n"
-                "可能為合作社、商業行號或有限合夥（非公司登記）。\n\n"
-                "💡 建議改用公司或工廠名稱搜尋，\n"
-                "或至 findbiz.nat.gov.tw 查詢完整資料。"
-            )}), 404
+            result["query_type"] = "tax_id"
+            result["no_company_note"] = q
+            result["subsidy"] = get_subsidy_record(q)
 
     else:
         # 公司/工廠名稱
@@ -481,6 +483,20 @@ function renderResult(data) {
   }
 
   let html = '';
+
+  // 查無公司登記提示
+  if (data.no_company_note) {
+    html += `
+    <div class="card">
+      <div class="card-header orange">🏛️ 公司基本資料</div>
+      <div class="card-body" style="color:#718096;line-height:1.8">
+        統一編號 <strong style="color:#2d3748">${data.no_company_note}</strong> 查無公司登記資料。<br>
+        可能為<strong>商業行號、合作社或有限合夥</strong>（不在公司法登記範圍）。<br>
+        <a href="https://findbiz.nat.gov.tw/fts/query/QueryBar/queryBar.do?request_locale=zh_TW"
+           target="_blank" style="color:#1a56db">至 findbiz.nat.gov.tw 查詢完整資料 →</a>
+      </div>
+    </div>`;
+  }
 
   // 公司基本資料
   const c = data.company;
