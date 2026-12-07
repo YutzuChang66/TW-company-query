@@ -226,6 +226,9 @@ def _do_query(q):
                 short_name = _strip_company_suffix(company_name)
                 if short_name and short_name != company_name:
                     facs = search_factories(name=short_name)
+            if not facs:
+                # 以統一編號直接查工廠（部分廠商名稱不同）
+                facs = search_factories(ban_no=q)
             for f in facs[:10]:
                 d = get_factory_detail(f["estbid"], f["agency"])
                 f.update(d)
@@ -403,12 +406,26 @@ function badges(text, cls) {
     .map(s => `<span class="${cls}">${s}</span>`).join('');
 }
 
+const BIZ_CAT = {
+  A:'農林漁牧', B:'礦業', C:'製造業', D:'電力能源', E:'用水污染整治',
+  F:'批發業', G:'零售業', H:'運輸倉儲', I:'住宿餐飲', J:'資訊通訊',
+  K:'金融保險', L:'不動產', M:'專業技術服務', N:'支援服務',
+  O:'公共行政', P:'教育', Q:'醫療保健', R:'藝術娛樂', S:'其他服務',
+};
+function bizCatLabel(code) {
+  if (!code) return '';
+  const ch = code[0].toUpperCase();
+  const cat = BIZ_CAT[ch];
+  if (!cat) return '';
+  return `<span style="font-size:.72rem;background:#e0f2fe;color:#075985;padding:1px 7px;border-radius:12px;margin-left:6px;font-weight:500">${cat}</span>`;
+}
+
 function renderBusinessItems(items) {
   if (!items || !items.length) return '';
   const rows = items.map(b => {
     const code = b.Business_Item || '';
     const desc = b.Business_Item_Desc || '';
-    return `<li><span class="biz-code">${code}</span>${desc}</li>`;
+    return `<li><span class="biz-code">${code}</span>${bizCatLabel(code)}${desc}</li>`;
   }).join('');
   return `<div style="margin-top:14px;border-top:1px solid #e2e8f0;padding-top:14px">
     <label style="font-size:.78rem;color:#718096;display:block;margin-bottom:8px">所營事業資料</label>
@@ -450,17 +467,19 @@ async function fetchSubsidyClient(taxId) {
      style="font-size:.85rem;color:#1a56db;text-decoration:underline;margin-left:16px">前往查詢詳細申請記錄 →</a>`;
   try {
     const r = await fetch(`https://eii.nat.gov.tw/moeai-plus/api/v1/companies/${taxId}`);
+    const j = await r.json().catch(() => ({}));
     if (r.ok) {
-      const j = await r.json();
-      const msg = (j.data && j.data.message) ? j.data.message : '已有申請紀錄';
+      const raw = (j.data && j.data.message) || (j.message) || null;
+      const msg = raw ? String(raw) : '已有申請紀錄';
       body.innerHTML = `<span class="subsidy-badge has">✅ ${msg}</span>${link}`;
     } else {
-      const j = await r.json().catch(() => ({}));
-      const msg = (j.messages && j.messages.error) ? j.messages.error : '尚無申請紀錄';
+      const raw = (j.messages && j.messages.error) || (j.message) || null;
+      const msg = raw ? String(raw) : '尚無申請紀錄';
       body.innerHTML = `<span class="subsidy-badge none">— ${msg}</span>${link}`;
     }
   } catch(e) {
-    body.innerHTML = `<span class="subsidy-badge none">— 無法查詢</span>${link}`;
+    console.error('subsidy fetch error:', e);
+    body.innerHTML = `<span class="subsidy-badge none">— 無法查詢（瀏覽器限制）</span>${link}`;
   }
 }
 
