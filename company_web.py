@@ -106,7 +106,10 @@ def _opener_csrf():
     return opener, (m.group(1) if m else "")
 
 def search_factories(name="", regi_id="", ban_no="", timeout=15):
-    opener, csrf = _opener_csrf()
+    try:
+        opener, csrf = _opener_csrf()
+    except Exception:
+        return []
     if not csrf: return []
     try:
         html = _post(FSEARCH, {
