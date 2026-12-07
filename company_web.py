@@ -89,8 +89,98 @@ def get_subsidy_record(tax_id):
     except Exception:
         return {"has_record": False, "message": "查詢失敗"}
 
+# ─── GCIS 行業代碼 → TIC 第11版 對照表 ──────────────────────────────────────
+# (前綴, TIC代碼, TIC名稱)，按前綴長度由長至短排列，取最長符合
+_TIC_RULES = sorted([
+    # CA – 食品、飲料、菸草
+    ("CA09",  "09", "飲料製造業"),
+    ("CA10",  "10", "菸草製造業"),
+    ("CA",    "08", "食品製造業"),
+    # CB – 機械設備
+    ("CB",    "29", "機械設備製造業"),
+    # CC – 電腦/電子/電力
+    ("CC009", "28", "電力設備及配備製造業"),
+    ("CC01",  "27", "電腦、電子產品及光學製品製造業"),
+    ("CC02",  "26", "電子零組件製造業"),
+    ("CC03",  "26", "電子零組件製造業"),
+    ("CC04",  "26", "電子零組件製造業"),
+    ("CC",    "26", "電子零組件製造業"),
+    # CD – 運輸工具
+    ("CD0101","31", "其他運輸工具及其零件製造業"),  # 船舶
+    ("CD0102","31", "其他運輸工具及其零件製造業"),  # 航空
+    ("CD0103","30", "汽車及其零件製造業"),
+    ("CD0104","30", "汽車及其零件製造業"),           # 機車
+    ("CD019", "31", "其他運輸工具及其零件製造業"),
+    ("CD",    "30", "汽車及其零件製造業"),
+    # CE – 木竹、紙
+    ("CE01",  "14", "木竹製品製造業"),
+    ("CE02",  "15", "紙漿、紙及紙製品製造業"),
+    ("CE",    "14", "木竹製品製造業"),
+    # CF – 印刷
+    ("CF",    "16", "印刷及資料儲存媒體複製業"),
+    # CG – 化學、石油、藥品
+    ("CG01",  "17", "石油及煤製品製造業"),
+    ("CG04",  "20", "藥品及醫用化學製品製造業"),
+    ("CG05",  "19", "其他化學製品製造業"),
+    ("CG",    "18", "化學材料及肥料製造業"),
+    # CH – 橡膠、塑膠
+    ("CH01",  "21", "橡膠製品製造業"),
+    ("CH02",  "22", "塑膠製品製造業"),
+    ("CH",    "22", "塑膠製品製造業"),
+    # CI – 非金屬礦物
+    ("CI",    "23", "非金屬礦物製品製造業"),
+    # CJ – 金屬
+    ("CJ01",  "24", "基本金屬製造業"),
+    ("CJ",    "25", "金屬製品製造業"),
+    # CK – 機械設備（另一範圍）
+    ("CK",    "29", "機械設備製造業"),
+    # CL – 電腦光學
+    ("CL",    "27", "電腦、電子產品及光學製品製造業"),
+    # CM – 家具、其他製造
+    ("CM01",  "32", "家具製造業"),
+    ("CM",    "33", "其他製造業"),
+    # C1x 數字型代碼（部分舊格式）
+    ("C101",  "08", "食品製造業"),
+    ("C102",  "08", "食品製造業"),
+    ("C103",  "08", "食品製造業"),
+    ("C104",  "08", "食品製造業"),
+    ("C201",  "09", "飲料製造業"),
+    ("C301",  "10", "菸草製造業"),
+    # F – 批發零售
+    ("F1",    "46", "批發業"),
+    ("F4",    "46", "批發業"),
+    ("F2",    "47", "零售業"),
+    ("F3",    "47", "零售業"),
+    # I – 資訊服務
+    ("I1",    "61", "電信業"),
+    ("I2",    "62", "電腦系統設計服務業"),
+    ("I3",    "62", "電腦系統設計服務業"),
+    ("I4",    "63", "資料處理及相關服務業"),
+    ("IZ",    "82", "工商服務業"),
+    # J – 金融保險
+    ("JA",    "64", "金融業"),
+    ("JB",    "65", "金融輔助業"),
+    ("JC",    "64", "保險業"),
+    # H – 住宿餐飲
+    ("HA",    "55", "住宿業"),
+    ("HB",    "56", "餐飲業"),
+    # G – 建設
+    ("GA",    "41", "建築工程業"),
+    ("GB",    "42", "土木工程業"),
+    ("GC",    "43", "專門營造業"),
+], key=lambda x: len(x[0]), reverse=True)
+
+def _code_to_tic(code):
+    """GCIS 行業代碼 → (TIC代碼, TIC名稱)"""
+    if not code:
+        return None, None
+    for prefix, tic_code, tic_name in _TIC_RULES:
+        if code.startswith(prefix):
+            return tic_code, tic_name
+    return None, None
+
 def get_company_business(tax_id):
-    """從 GCIS 應用三取得所營事業（行業代碼 + 行業別），排除 ZZ 雜項"""
+    """從 GCIS 應用三取得所營事業（行業代碼 + 行業別），排除 ZZ 雜項，並附上 TIC 分類"""
     url = (f"https://data.gcis.nat.gov.tw/od/data/api/"
            f"236EE382-4942-41A9-BD03-CA0709025E7C"
            f"?$format=json&$filter=Business_Accounting_NO%20eq%20{tax_id}&$top=1")
@@ -98,9 +188,15 @@ def get_company_business(tax_id):
         raw = _get(url)
         data = json.loads(raw) if raw.strip() else []
         if data and data[0].get("Cmp_Business"):
-            return [b for b in data[0]["Cmp_Business"]
-                    if b.get("Business_Item_Desc", "").strip()
-                    and not b.get("Business_Item", "").startswith("ZZ")]
+            items = [b for b in data[0]["Cmp_Business"]
+                     if b.get("Business_Item_Desc", "").strip()
+                     and not b.get("Business_Item", "").startswith("ZZ")]
+            for item in items:
+                tc, tn = _code_to_tic(item.get("Business_Item", ""))
+                if tc:
+                    item["tic_code"] = tc
+                    item["tic_name"] = tn
+            return items
     except Exception:
         pass
     return []
@@ -364,9 +460,16 @@ HTML = """<!DOCTYPE html>
     padding: 4px 12px; border-radius: 20px; font-size: 0.82rem;
     border: 1px solid #e9d5ff; cursor: default;
   }
-  .biz-list { list-style: none; margin: 0; padding: 0; columns: 2; column-gap: 20px; }
-  .biz-list li { font-size: 0.88rem; padding: 3px 0; color: #374151; break-inside: avoid; }
-  .biz-list li .biz-code { color: #6b21a8; font-weight: 600; margin-right: 6px; font-size: 0.82rem; }
+  .biz-list { list-style: none; margin: 0; padding: 0; }
+  .biz-list li { font-size: 0.88rem; padding: 4px 0; color: #374151;
+                 display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+                 border-bottom: 1px solid #f3f4f6; }
+  .biz-list li:last-child { border-bottom: none; }
+  .biz-list li .biz-code { color: #6b21a8; font-weight: 600; font-size: 0.82rem;
+                            min-width: 72px; }
+  .biz-list li .biz-desc { flex: 1; }
+  .tic-tag { font-size: 0.75rem; background: #e0f2fe; color: #0369a1;
+             padding: 1px 8px; border-radius: 12px; white-space: nowrap; }
   .subsidy-badge {
     display: inline-flex; align-items: center; gap: 8px;
     padding: 10px 18px; border-radius: 8px; font-size: 0.95rem; font-weight: 600;
@@ -430,13 +533,30 @@ function badges(text, cls) {
 
 function renderBusinessItems(items) {
   if (!items || !items.length) return '';
+
+  // 收集不重複的 TIC 分類（做為摘要）
+  const ticSeen = new Map();
+  items.forEach(b => {
+    if (b.tic_code && !ticSeen.has(b.tic_code))
+      ticSeen.set(b.tic_code, b.tic_name);
+  });
+  const ticSummary = ticSeen.size
+    ? `<div style="margin-bottom:10px;display:flex;flex-wrap:wrap;gap:6px">
+        ${[...ticSeen.entries()].map(([c,n]) =>
+          `<span class="industry-badge">${c} ${n}</span>`).join('')}
+      </div>` : '';
+
   const rows = items.map(b => {
     const code = b.Business_Item || '';
     const desc = b.Business_Item_Desc || '';
-    return `<li><span class="biz-code">${code}</span>${desc}</li>`;
+    const ticTag = b.tic_code
+      ? `<span class="tic-tag">${b.tic_code} ${b.tic_name}</span>` : '';
+    return `<li><span class="biz-code">${code}</span><span class="biz-desc">${desc}</span>${ticTag}</li>`;
   }).join('');
+
   return `<div style="margin-top:14px;border-top:1px solid #e2e8f0;padding-top:14px">
     <label style="font-size:.78rem;color:#718096;display:block;margin-bottom:8px">所營事業資料</label>
+    ${ticSummary}
     <ul class="biz-list">${rows}</ul>
   </div>`;
 }
